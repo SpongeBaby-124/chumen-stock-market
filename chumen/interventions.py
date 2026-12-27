@@ -55,11 +55,12 @@ AMBIGUOUS_TICKERS = frozenset((
 # 常见币种的英文全名 / 中文名 / 强关联生态实体指纹（匿名化时一并替换成匿名代号或泛化词）
 FULL_NAMES = {
     'BTC': ['Bitcoin', 'Bitcoins', 'Bitcoinist', 'Bitcoin Magazine', 'Bitcoin News',
-            'MicroStrategy', 'Satoshi-era', 'Satoshi', 'IBIT', 'FBTC', 'WBTC', 'cbBTC', '比特币'],
-    'ETH': ['Ethereum', 'Ether', 'Etherscan', 'Vitalik Buterin', 'Vitalik',
-            'ETHA', 'stETH', 'rETH', 'ETH2', '以太坊'],
-    'SOL': ['Solana', 'SolanaFloor', 'Pump.fun', '索拉纳'],
-    'XRP': ['Ripple', 'XRPL', 'Brad Garlinghouse', 'Garlinghouse', '瑞波币'],
+            'MicroStrategy', 'Michael Saylor', 'Saylor', 'Satoshi-era', 'Satoshi',
+            'IBIT', 'FBTC', 'WBTC', 'cbBTC', '比特币'],
+    'ETH': ['Ethereum Foundation', 'Ethereum', 'Ether', 'Etherscan', 'Vitalik Buterin', 'Vitalik',
+            'Fusaka', 'Pectra', 'Dencun', 'ETHA', 'stETH', 'rETH', 'ETH2', '以太坊'],
+    'SOL': ['Solana Foundation', 'Solana', 'SolanaFloor', 'Pump.fun', '索拉纳'],
+    'XRP': ['Ripple Labs', 'Ripple', 'XRPL', 'Brad Garlinghouse', 'Garlinghouse', '瑞波币'],
     'BNB': ['Binance Coin', 'BNB Chain', '币安币'],
     'DOGE': ['Dogecoin', '狗狗币'],
     'ADA': ['Cardano', 'CardanoFeed', 'Charles Hoskinson', 'Hoskinson', '卡尔达诺'],
@@ -73,11 +74,61 @@ FULL_NAMES = {
     'ZEC': ['Zcash', 'Zashi', 'Barry Silbert', '大零币'],
 }
 
-# 跨币种通用强指纹（可能泄露头部平台/公链身份）
+# 跨币种通用强指纹（可能泄露头部平台/公链/机构身份）
 GENERIC_ENTITY_MAP = {
     'Binance': 'MajorExchange',
+    'Coinbase': 'MajorExchange',
+    'BlackRock': 'MajorAssetMgr',
+    'Grayscale': 'MajorAssetMgr',
+    'Fidelity': 'MajorAssetMgr',
+    'Bitwise': 'MajorAssetMgr',
+    'VanEck': 'MajorAssetMgr',
+    'ARK Invest': 'MajorAssetMgr',
+    'Cathie Wood': 'AssetMgrExec',
     'BSC': 'MajorChain',
 }
+
+# 严格匿名文本清洗正则（消除年份/季度/财年与绝对价格锚点泄露）
+_RE_QUARTER_YEAR = re.compile(r'\bQ[1-4][\s\-/]*(?:19|20)\d{2}\b', re.I)
+_RE_FY_YEAR = re.compile(r'(?<![A-Za-z0-9])FY[\s\-/\']*(?:(?:19|20)\d{2}|\d{2})(?![A-Za-z0-9])', re.I)
+_RE_CN_YEAR = re.compile(r'(?:19|20)\d{2}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)?')
+_RE_EN_YEAR = re.compile(r'(?<![A-Za-z0-9])(?:19|20)\d{2}(?![A-Za-z0-9])')
+_RE_DOLLAR_PRICE = re.compile(r'\$\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?\s*[kKmMbB]?(?![A-Za-z0-9])'
+                              r'|\$\s*\d+(?:\.\d+)?\s*[kKmMbB]?(?![A-Za-z0-9])')
+_RE_NAKED_PRICE_CTX = re.compile(
+    r'(\b(?:hits?|reaches?|reached|breaks?|broke|tops?|topped|passes?|passed|surpasses?|surpassed|'
+    r'crosses?|crossed|falls?\s+below|drops?\s+below|dips?\s+below|slips?\s+below|trades?\s+at|'
+    r'trading\s+at|above|below|over|under|near|around|target(?:s|ing)?|price\s+(?:of|at|near|above|below))\s+)'
+    r'(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4,}(?:\.\d+)?|\d+(?:\.\d+)?\s*[kKmM])(?![A-Za-z0-9%])',
+    re.I,
+)
+_RE_UNIT_PRICE = re.compile(
+    r'(?<![A-Za-z0-9])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+(?:\.\d+)?\s*[kK])\s*'
+    r'(?:USD|USDT|USDC|dollars?)(?![A-Za-z0-9])',
+    re.I,
+)
+_RE_CN_PRICE_CTX = re.compile(
+    r'((?:价格|报价|价位|目标价|现价|均价|支撑位?|阻力位?|突破|跌破|涨破|涨至|涨到|跌至|跌到|'
+    r'回落至|回落到|回升至|回升到|反弹至|反弹到|上探至?|下探至?|站上|触及|位于|约为|高于|低于|逼近)\s*)'
+    r'(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4,}(?:\.\d+)?|\d+(?:\.\d+)?\s*[kKmM])'
+    r'(?![A-Za-z0-9%年月日天倍个条笔名家])',
+    re.I,
+)
+
+
+def strict_sanitize_text(text: str) -> str:
+    """严格匿名清洗：移除年份（含中文 YYYY年、FY2025、Q3 2025）与绝对价格锚点（含中英文无 $ 价格）。"""
+    if not text:
+        return ''
+    s = _RE_QUARTER_YEAR.sub('[PERIOD]', text)
+    s = _RE_FY_YEAR.sub('[PERIOD]', s)
+    s = _RE_CN_YEAR.sub('[DATE]', s)
+    s = _RE_EN_YEAR.sub('[YEAR]', s)
+    s = _RE_DOLLAR_PRICE.sub('[PRICE]', s)
+    s = _RE_UNIT_PRICE.sub('[PRICE]', s)
+    s = _RE_NAKED_PRICE_CTX.sub(r'\1[PRICE]', s)
+    s = _RE_CN_PRICE_CTX.sub(r'\1[PRICE]', s)
+    return s
 
 # 禁止生成的英文高频 4 字母碰撞词
 _RESERVED_CODES = frozenset((
@@ -303,14 +354,20 @@ def _build_single_pass_rewriter(mapping: dict[str, str]):
     return rewrite
 
 
-def anonymize(closes, news_rows, universe, reddit_rows=(), *, seed=7):
+def anonymize(closes, news_rows, universe, reddit_rows=(), *, seed=7, strict_anon: bool = False):
     """返回 (new_closes, new_news, new_reddit, new_universe, mapping)。
 
     使用单遍原子脱敏：覆盖交易对粘连（BTCUSDT）、中英文全名、生态强指纹、链接与 Reddit 专属版块，
     并对易碰撞常用英文词（near/link/hype 等）仅在全大写或带 $ 时替换，彻底消除误伤与二次串改。
+    开启 `strict_anon=True` 时额外执行 `strict_sanitize_text`，脱敏年份/财年/中文日期与绝对价格锚点。
     """
     m = alias_map(universe, seed=seed)
     rewrite = _build_single_pass_rewriter(m)
+
+    def _clean(text: str) -> str:
+        out = rewrite(text)
+        return strict_sanitize_text(out) if strict_anon else out
+
     # 识别单币专属 Reddit 子版块名（如 Bitcoin / ethereum），统一泛化避免 2 币专属指纹暴露身份
     coin_sub_names = set()
     for real in m:
@@ -323,9 +380,9 @@ def anonymize(closes, news_rows, universe, reddit_rows=(), *, seed=7):
     new_rows = []
     for r in news_rows:
         r2 = dict(r)
-        r2['title'] = rewrite(r.get('title', ''))
+        r2['title'] = _clean(r.get('title', ''))
         if r2.get('source') and r2.get('source') != 'synthetic':
-            r2['source'] = rewrite(str(r2['source']))
+            r2['source'] = _clean(str(r2['source']))
         for key in ('link', 'url'):
             if r2.get(key):
                 r2[key] = _anon_ref('news', r2[key])
@@ -333,7 +390,7 @@ def anonymize(closes, news_rows, universe, reddit_rows=(), *, seed=7):
     new_reddit = []
     for r in reddit_rows:
         r2 = dict(r)
-        r2['title'] = rewrite(r.get('title', ''))
+        r2['title'] = _clean(r.get('title', ''))
         if r2.get('sub'):
             sub_low = str(r2['sub']).strip().lower()
             r2['sub'] = 'market_forum' if sub_low in coin_sub_names else rewrite(str(r2['sub']))

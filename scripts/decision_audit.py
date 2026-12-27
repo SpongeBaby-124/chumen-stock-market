@@ -94,7 +94,7 @@ def audit(run_dir: Path, eps=0.005):
             own = [dict(metric=x['metric'], value=x['value'], id=x['id']) for x in ev if x.get('subject') == s]
             glob = [dict(metric=x['metric'], subject=x.get('subject'), value=x['value'], id=x['id'])
                     for x in ev if x.get('subject') != s]
-            row = dict(day=d, symbol=s, prev_weight=round(p, 4), target_weight=round(t, 4),
+            row = dict(day=d, date=r.get('date'), symbol=s, prev_weight=round(p, 4), target_weight=round(t, 4),
                        delta=round(t - p, 4), delta_usd=round((t - p) * eq, 2),
                        own_facts=own, global_facts_n=len(glob),
                        evidence_ids=list(r.get('evidence') or []),

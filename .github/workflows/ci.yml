@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  standalone:
+    name: Standalone (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install standalone with dev tools
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check chumen scripts tests examples
+      - name: Run standalone test suite
+        run: python -B -m unittest discover -s tests -v
+      - name: Smoke test CLI and quickstart
+        run: |
+          chumen --help
+          chumen demo --days 5
+          python examples/custom_agent_quickstart.py
+      - name: Non-editable wheel install smoke check
+        run: |
+          python -m pip install --no-deps --force-reinstall .
+          cd /tmp && python -c "import importlib.util, chumen; assert importlib.util.find_spec('zhiheng') is None; print('chumen wheel OK', chumen.__version__)"
+
+  with-zhiheng:
+    name: Integration with zhiheng-research (Python 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chumen-stock-market
+      - uses: actions/checkout@v4
+        with:
+          repository: libest1987/zhiheng-research
+          path: zhiheng-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install both repositories
+        run: |
+          pip install -e "./zhiheng-research[model]"
+          pip install -e "./chumen-stock-market[model,dev]"
+      - name: Run full test suite with zhiheng
+        working-directory: chumen-stock-market
+        run: python -B -m unittest discover -s tests -v

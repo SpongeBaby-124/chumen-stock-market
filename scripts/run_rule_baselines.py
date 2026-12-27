@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from chumen.simworld import load_closes, build_world, run_world
-from zhiheng.contracts import Decision, Target
+from chumen.protocol import Decision, Target
 
 
 def _resolve_path(raw: str | None) -> Path | None:
@@ -49,7 +49,10 @@ def make_planner(exposure=None):
     async def planner(ctx):
         ranked = top7(ctx)
         if exposure is not None:
-            day = (ctx.get('as_of') or 0) // 24 - 1
+            day = ctx.get('sim_day')
+            if day is None:
+                mem_day = (ctx.get('memory') or {}).get('day')
+                day = mem_day if mem_day is not None else (ctx.get('as_of') or 0) // 24 - 1
             if day not in exposure:
                 # AI 当日未发布（wait），基线同步 wait 维持现仓，避免错当成 0.0 触发清仓
                 return Decision('wait', '与 AI 同步观望：当日无有效发布，维持现仓')

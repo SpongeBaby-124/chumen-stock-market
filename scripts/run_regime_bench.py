@@ -25,8 +25,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from chumen.simworld import build_world, load_closes, run_world
-from zhiheng.contracts import Decision, Target
-from zhiheng.strategy import QuantCoreStrategy
+from chumen.protocol import Decision, Target
+
+
+def _load_quant_core():
+    try:
+        from zhiheng.strategy import QuantCoreStrategy
+        return QuantCoreStrategy
+    except ImportError:
+        return None
 
 # 6 个互不重叠的跨体制 60 天窗口：含既有 round1/round2 与 4 个 2025-12 ~ 2026-11 严格样本外窗口
 REGIMES = [
@@ -105,10 +112,17 @@ def main():
     arms_factory = [
         ('ew_hold', make_ew_hold),
         ('top7_daily', make_top7_daily),
-        ('quant_core_equal', lambda: QuantCoreStrategy(weight_method='equal', use_regime_sizing=True, use_no_trade_zone=True)),
-        ('quant_core_inv_vol', lambda: QuantCoreStrategy(weight_method='inv_vol', use_regime_sizing=True, use_no_trade_zone=True)),
-        ('quant_core_no_regime', lambda: QuantCoreStrategy(weight_method='equal', use_regime_sizing=False, use_no_trade_zone=True)),
     ]
+    quant_cls = _load_quant_core()
+    if quant_cls is not None:
+        arms_factory.extend([
+            ('quant_core_equal', lambda: quant_cls(weight_method='equal', use_regime_sizing=True, use_no_trade_zone=True)),
+            ('quant_core_inv_vol', lambda: quant_cls(weight_method='inv_vol', use_regime_sizing=True, use_no_trade_zone=True)),
+            ('quant_core_no_regime', lambda: quant_cls(weight_method='equal', use_regime_sizing=False, use_no_trade_zone=True)),
+        ])
+    else:
+        print('提示: 未安装 zhiheng-research，跳过 QuantCoreStrategy 对比项（安装: pip install "chumen-stock-market[zhiheng]"）',
+              flush=True)
 
     results = {}
     for reg in REGIMES:

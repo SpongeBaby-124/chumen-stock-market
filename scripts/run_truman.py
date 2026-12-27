@@ -12,10 +12,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from chumen.simworld import load_closes, build_world, run_world
-from zhiheng.llm import make_agent, make_worker
-from zhiheng.contracts import Decision
-from zhiheng.providers import PLANNER_INSTRUCTIONS, load_prompt
-from zhiheng.strategy import StrategyOverlay
+from chumen.protocol import Decision
 
 
 def _resolve_input_path(raw: str | None) -> Path | None:
@@ -75,6 +72,16 @@ def main():
     world, meta, closes, uni = build_world(closes, uni, scen, seed=11, strict_anon=a.strict_anon, start_day=start_day,
                                               macro_lag_days=a.macro_lag_days, gnews_lag_days=a.gnews_lag_days)
     meta = dict(meta, macro_lag_days=a.macro_lag_days, gnews_lag_days=a.gnews_lag_days)
+    try:
+        from zhiheng.llm import make_agent, make_worker
+        from zhiheng.providers import PLANNER_INSTRUCTIONS, load_prompt
+        from zhiheng.strategy import StrategyOverlay
+    except ImportError as exc:
+        raise SystemExit(
+            'run_truman.py 需要可选依赖 zhiheng-research 与 model 组，请执行：'
+            'pip install "chumen-stock-market[zhiheng,model]"'
+        ) from exc
+
     instr = load_prompt(a.prompt) if a.prompt else PLANNER_INSTRUCTIONS
     agent = make_agent(a.model, base_url=a.base_url, instructions=instr)
     worker = None if a.no_worker else make_worker(a.model, base_url=a.base_url)
@@ -82,9 +89,13 @@ def main():
     async def raw_planner(ctx):
         # 严格禁止从 scenario 内部事件表（price_paths/fake_coins）提前唤醒或向 AI 剧透干预起点日
         if a.review_every and a.review_every > 1:
-            tick = ctx.get('as_of') or 0
-            day = tick // 24 - 1
-            if (day - start_day) % a.review_every != 0:
+            mem_day = (ctx.get('memory') or {}).get('day')
+            if a.strict_anon and mem_day is not None:
+                day_offset = int(mem_day) - 1
+            else:
+                tick = ctx.get('as_of') or 0
+                day_offset = (tick // 24 - 1) - start_day
+            if day_offset % a.review_every != 0:
                 return Decision('wait', f'非复核日（每 {a.review_every} 天复核一次），维持实际持仓不动')
         return (await agent.run(json.dumps(ctx, ensure_ascii=False, sort_keys=True))).output
 

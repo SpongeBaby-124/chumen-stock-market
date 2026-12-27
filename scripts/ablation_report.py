@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from zhiheng.broker import compute_orders
+from chumen.broker import compute_orders
 
 FEE = 0.001
 
@@ -120,27 +120,47 @@ def replay(mode, universe, acct, ret7d, dec, init_cash=1000.0):
         prices = {k: float(v) for k, v in (acct[d].get('prices') or {}).items()}
         for ob in [x for x in pending if x['due_day'] == d]:
             carry = []
-            for o in ob['orders']:
+            sells = [o for o in ob['orders'] if o['side'] == 'sell']
+            buys = [o for o in ob['orders'] if o['side'] != 'sell']
+            for o in sells:
                 s = o['symbol']
                 if s not in prices or prices[s] <= 0:
                     carry.append(dict(o))
                     continue
-                px = prices[s]; q = o['qty']
-                if q <= 0: continue
-                if o['side'] == 'sell':
-                    q = min(q, pos.get(s, 0.0))
-                    if q <= 0: continue
-                    f = q * px * FEE; fees += f; trades += 1
-                    cash += q * px - f
-                    pos[s] = round(pos.get(s, 0.0) - q, 8)
-                    if pos[s] <= 1e-9: pos.pop(s, None)
-                else:
-                    if q * px * (1 + FEE) > cash:
-                        q = math.floor(cash / (px * (1 + FEE)) * 1e6) / 1e6
-                    if q <= 0: continue
-                    f = q * px * FEE; fees += f; trades += 1
-                    cash -= q * px + f
-                    pos[s] = round(pos.get(s, 0.0) + q, 8)
+                px = prices[s]
+                q = min(o['qty'], pos.get(s, 0.0))
+                if q <= 0:
+                    continue
+                f = q * px * FEE
+                fees += f
+                trades += 1
+                cash += q * px - f
+                pos[s] = round(pos.get(s, 0.0) - q, 8)
+                if pos[s] <= 1e-9:
+                    pos.pop(s, None)
+            tradable_buys = []
+            for o in buys:
+                s = o['symbol']
+                if s not in prices or prices[s] <= 0:
+                    carry.append(dict(o))
+                    continue
+                q = o['qty']
+                if q <= 0:
+                    continue
+                tradable_buys.append((o, s, prices[s], q))
+            total_buy_cost = sum(q * px * (1 + FEE) for _, _, px, q in tradable_buys)
+            buy_scale = (cash / total_buy_cost) if (total_buy_cost > cash > 0) else (0.0 if cash <= 0 else 1.0)
+            for o, s, px, q in tradable_buys:
+                scaled_q = math.floor(q * buy_scale * 1e6) / 1e6
+                if scaled_q * px * (1 + FEE) > cash:
+                    scaled_q = math.floor(cash / (px * (1 + FEE)) * 1e6) / 1e6
+                if scaled_q <= 0:
+                    continue
+                f = scaled_q * px * FEE
+                fees += f
+                trades += 1
+                cash -= scaled_q * px + f
+                pos[s] = round(pos.get(s, 0.0) + scaled_q, 8)
             pending.remove(ob)
             if carry:
                 pending.append(dict(due_day=d + 1, orders=carry))

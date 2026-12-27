@@ -280,8 +280,8 @@ class WorldData:
             if q is not None:
                 # 即使成交额为 0.0 也必须显式产出，避免死币因缺失 qv24_musd 绕过流动性过滤
                 add('qv24_musd', round(float(q) / 1e6, 1), 48)
-            q30 = [qs[d - i] for i in range(30) if (d - i) in qs and qs[d - i] > 0]
-            q7 = [qs[d - i] for i in range(7) if (d - i) in qs and qs[d - i] > 0]
+            q30 = [float(qs[d - i]) for i in range(30) if (d - i) in qs and float(qs[d - i]) >= 0]
+            q7 = [float(qs[d - i]) for i in range(7) if (d - i) in qs and float(qs[d - i]) >= 0]
             if len(q30) >= 20 and len(q7) >= 5:
                 avg30 = sum(q30) / len(q30)
                 if avg30 > 0:
@@ -321,6 +321,42 @@ class WorldData:
             out.append(dict(id=f'breadth_30d_pct:{day}', subject='MARKET', metric='breadth_30d_pct',
                             value=str(breadth30), source='world', ref='sim://klines',
                             available=tick, expires=tick + 48))
+        # 近 30 日跨币种平均两两相关系数（严格按公共交易日对齐）
+        pair_corrs = []
+        if len(uni) >= 2:
+            ret_by_sym: dict[str, dict[int, float]] = {}
+            for sym in uni:
+                c = self.closes.get(sym, {})
+                rm = {}
+                for i in range(30):
+                    dd = d - i
+                    if dd in c and (dd - 1) in c:
+                        p0, p1 = float(c[dd - 1]), float(c[dd])
+                        if p0 > 0 and p1 > 0:
+                            rm[dd] = p1 / p0 - 1.0
+                if len(rm) >= 15:
+                    ret_by_sym[sym] = rm
+            syms_c = sorted(ret_by_sym)
+            for idx_i in range(len(syms_c)):
+                ri = ret_by_sym[syms_c[idx_i]]
+                for idx_j in range(idx_i + 1, len(syms_c)):
+                    rj = ret_by_sym[syms_c[idx_j]]
+                    common = sorted(set(ri) & set(rj))
+                    if len(common) < 15:
+                        continue
+                    xs = [ri[k] for k in common]
+                    ys = [rj[k] for k in common]
+                    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+                    vx = sum((x - mx) ** 2 for x in xs)
+                    vy = sum((y - my) ** 2 for y in ys)
+                    if vx > 0 and vy > 0:
+                        cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                        pair_corrs.append(cov / ((vx * vy) ** 0.5))
+            if pair_corrs:
+                out.append(dict(id=f'mkt_avg_corr_30d:{day}', subject='MARKET', metric='mkt_avg_corr_30d',
+                                value=str(round(sum(pair_corrs) / len(pair_corrs), 3)),
+                                source='world', ref='sim://klines',
+                                available=tick, expires=tick + 48))
         # 宏观（FRED 日度，从 macro_lag_days 起往前找最近一个可用交易日，防发布滞后前视）
         for k, series in self.macro.items():
             for back in range(self.macro_lag_days, self.macro_lag_days + 6):
